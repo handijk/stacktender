@@ -11,7 +11,7 @@ import {fakeBus, tempDir} from './helpers.js';
 /** The housekeeping of a docker fake: nothing to remove. */
 const nothingToPrune = {
     async pruneDangling() {
-        return {images: 0, bytes: 0};
+        return {records: 0, bytes: 0};
     },
     async pruneBuildCache() {
         return {records: 0, bytes: 0};
@@ -205,7 +205,10 @@ describe('a deploy against fakes', () => {
         assert.equal(fs.readFileSync(path.join(dataDir, 'last-deployed-sha'), 'utf-8'), 'bbbbbbbb');
         assert.ok(fs.existsSync(path.join(stackDir, 'db-data')), 'the data directory was created as us');
         assert.equal(bus.signals.at(-1).active, false);
-        assert.match(result.output, /housekeeping: removed 0 untagged image\(s\) and 0 build cache record\(s\)/);
+        assert.match(
+            result.output,
+            /housekeeping: removed 0 record\(s\) of untagged images and 0 build cache record\(s\)/,
+        );
         assert.ok(!result.output.includes('WARNING'), result.output);
 
         // A failing test gate refuses the deploy before anything is recreated; what was stopped is started.
@@ -635,6 +638,22 @@ describe('a deploy against fakes', () => {
             'up first, then the reload until it answers',
         );
         assert.ok(!result.output.includes('reload failed'), result.output);
+
+        // A reload that keeps failing: the deploy fails, says what the command answered, and the commit
+        // is not recorded as deployed, so the next deploy applies it again.
+        reloads = -100;
+        order.length = 0;
+        deploy.reloadTries = 3;
+        const failedEvents = [];
+        deploy.bus.event = async (type, data) => void failedEvents.push({type, ...data});
+        const failed = await deploy.deploy('bbbbbbbb', 'cccccccc');
+        assert.equal(failed.ok, false, failed.output);
+        assert.deepEqual(order, ['up', 'reload app', 'reload app', 'reload app']);
+        assert.match(failed.output, /reload: connection refused/);
+        assert.match(failed.output, /ERROR: the reload failed after 3 tries/);
+        assert.ok(!failed.output.includes('done:'), failed.output);
+        assert.equal(failedEvents.at(-1).type, 'deploy_failed');
+        assert.equal(deploy.lastDeployed, 'bbbbbbbb');
     });
 
     test('a backup run in progress: the deploy waits for it before it touches a container', async () => {
@@ -713,7 +732,7 @@ describe('a deploy against fakes', () => {
         const limits = [];
         const {deploy, bus} = imageChangeDeploy('tidy', {
             docker: {
-                pruneDangling: async () => ({images: 2, bytes: 1.4e9}),
+                pruneDangling: async () => ({records: 2, bytes: 1.4e9}),
                 pruneBuildCache: async (max) => (limits.push(max), {records: 31, bytes: 2.6e9}),
             },
         });
@@ -721,7 +740,7 @@ describe('a deploy against fakes', () => {
         assert.equal(result.ok, true, result.output);
         assert.match(
             result.output,
-            /housekeeping: removed 2 untagged image\(s\) and 31 build cache record\(s\), 4 GB freed/,
+            /housekeeping: removed 2 record\(s\) of untagged images and 31 build cache record\(s\), 4 GB freed/,
         );
         assert.deepEqual(limits, [8e9]);
         assert.ok(!result.output.includes('WARNING'), result.output);
@@ -731,7 +750,7 @@ describe('a deploy against fakes', () => {
     test('housekeeping that fails: the deploy is done, and the failure is in the output and an event', async () => {
         const {deploy, bus, marker} = imageChangeDeploy('untidy', {
             docker: {
-                pruneDangling: async () => ({images: 1, bytes: 2e8}),
+                pruneDangling: async () => ({records: 1, bytes: 2e8}),
                 pruneBuildCache: async () => {
                     throw new Error('docker API 500: no builder');
                 },
@@ -742,7 +761,7 @@ describe('a deploy against fakes', () => {
         assert.equal(fs.readFileSync(marker, 'utf-8'), 'bbbbbbbb');
         assert.match(
             result.output,
-            /housekeeping: removed 1 untagged image\(s\), 0\.2 GB freed/,
+            /housekeeping: removed 1 record\(s\) of untagged images, 0\.2 GB freed/,
             'the part that worked',
         );
         assert.match(

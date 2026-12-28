@@ -146,7 +146,9 @@ stacktender ships the deploy, because the promises above are made inside it:
    first;
 5. the reload commands (`deploy.reload`: files applied by a command instead of a rebuild,
    bind-mounted code with a reload endpoint), after the up, so new code never runs in a container
-   that lacks what the same push brought; tried a few times while a recreated service starts;
+   that lacks what the same push brought; tried a few times while a recreated service starts. A
+   reload command that still exits non-zero then fails the deploy, with its last lines in the
+   output: let it exit non-zero when the reload did not apply (`curl --fail-with-body`);
 6. the last-deployed marker, so a refused deploy is retried from the last one that went through;
 7. a retained maintenance signal on the side channel while all this runs, so your monitoring can
    hold its alerts.
@@ -322,7 +324,7 @@ deploy:
     paths: [app/] # only when a change touches these; every build or reload when absent
   reload: # files applied by a command instead of a rebuild
     - paths: [app/automations/]
-      command: curl -sS -X POST http://localhost:3000/admin/reload
+      command: curl -sS --fail-with-body -X POST http://localhost:3000/admin/reload
   # command: ./scripts/deploy.sh # bring your own instead of the shipped one
 notify:
   webhooks: [https://ntfy.sh/your-topic]

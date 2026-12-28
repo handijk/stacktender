@@ -128,7 +128,7 @@ describe('absent or failed', () => {
         );
         const kept = await store.get('last_housekeeping');
         assert.equal(kept.error, 'docker API 500: busy');
-        assert.equal(kept.images, undefined);
+        assert.equal(kept.records, undefined);
         assert.ok(said.includes('housekeeping failed: docker API 500: busy'), said.join('\n'));
     });
 

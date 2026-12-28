@@ -126,12 +126,12 @@ describe('docker port', () => {
             'sha256:runningcaddy',
         );
         assert.equal(await port.runningDigest({kind: 'image', name: 'caddy', services: ['nope']}), null);
-        assert.deepEqual(await port.pruneImages(14), {images: 2, bytes: 1234567890});
+        assert.deepEqual(await port.pruneImages(14), {records: 2, bytes: 1234567890});
         assert.ok(calls.some((c) => c.startsWith('POST /images/prune?filters=')));
     });
 
     test('after a deploy: untagged images, and the build cache down to a limit', async () => {
-        assert.deepEqual(await port.pruneDangling(), {images: 2, bytes: 1234567890});
+        assert.deepEqual(await port.pruneDangling(), {records: 2, bytes: 1234567890});
         assert.ok(
             calls.includes(`POST /images/prune?filters=${encodeURIComponent('{"dangling":{"true":true}}')}`),
             calls.at(-1),

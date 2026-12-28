@@ -27,6 +27,12 @@
     from before;
   - a failing veto hook (the update stands, as before), event listener, host file and disk read
     leave a line in the log.
+- A reload command that still fails after its tries fails the deploy, with the command's last lines in
+  the output. It was printed as "reload failed (not fatal)" and the deploy said done, with the commit
+  recorded as deployed while its files were not what ran (0.0.17).
+- The prunes say "record(s) of untagged images" and "record(s) of unused images": the number is what
+  the Docker API lists as deleted, which on the overlay2 store is every layer as well as every image
+  (0.0.17).
 - The lint refuses a handler that does not take its error (`catch {`, `.catch(() => …)`, an error
   named `_err`) and a command result whose exit code is never read; `isAbsent` and `tolerate` in
   `lib/updates/refs.js` are the two ways through (0.0.16).
