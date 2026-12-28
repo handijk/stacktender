@@ -85,6 +85,22 @@ test('apply, then undo by a person', async () => {
         list.undoable.some((u) => u.id === applied.item.id),
         'undo lists it',
     );
+    // Backups that do not answer: nobody knows whether a copy exists, so nothing is undone.
+    const working = {sets: backups.sets, snapshots: backups.snapshots};
+    backups.sets = async () => {
+        throw new Error('the runner is gone');
+    };
+    assert.match((await engine.undo(applied.item.id)).error, /the backups did not answer \(the runner is gone\)/);
+    backups.sets = working.sets;
+    backups.snapshots = async () => {
+        throw new Error('restic: repository is locked');
+    };
+    assert.match(
+        (await engine.undo(applied.item.id)).error,
+        /the copies of caddy could not be listed \(restic: repository is locked\)/,
+    );
+    backups.snapshots = working.snapshots;
+    assert.equal(repo.pushes.length, 1, 'nothing was pushed for the refused undos');
     const answer = await engine.undo(applied.item.id);
     assert.ok(answer.ok, JSON.stringify(answer));
     await until(() => bus.ofType('rolled_back').length > 0, 10_000, 'the rolled-back event');

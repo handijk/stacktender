@@ -8,6 +8,51 @@ import path from 'node:path';
 import {Deploy, classify, dataDirs, imageChanges} from '../lib/deploy.js';
 import {fakeBus, tempDir} from './helpers.js';
 
+/** The housekeeping of a docker fake: nothing to remove. */
+const nothingToPrune = {
+    async pruneDangling() {
+        return {images: 0, bytes: 0};
+    },
+    async pruneBuildCache() {
+        return {records: 0, bytes: 0};
+    },
+};
+
+/** A deploy of one image change (nginx 1 to 2), with the docker and backups fakes of the test. */
+function imageChangeDeploy(name, {docker, backups, bus = fakeBus()}) {
+    const stackDir = tempDir(`deploy-stack-${name}`);
+    const dataDir = tempDir(`deploy-data-${name}`);
+    const compose = 'services:\n  web:\n    image: nginx:1\n';
+    fs.writeFileSync(path.join(stackDir, 'docker-compose.yaml'), compose.replace('nginx:1', 'nginx:2'));
+    const deploy = new Deploy({
+        stackDir,
+        dataDir,
+        repo: {
+            read: async () => compose.replace('nginx:1', 'nginx:2'),
+            subject: async () => 'nginx 2',
+            exists: async () => false,
+            isAncestor: async () => false,
+            changedFiles: async () => ['docker-compose.yaml'],
+            show: async () => compose,
+        },
+        backups: backups ?? {setsInfo: () => ({sets: [], by_service: {}, ready: true})},
+        docker: {container: async () => null, containers: async () => new Map(), start: async () => {}, ...docker},
+        bus,
+        cfg: {selfService: 'stacktender', reload: []},
+        run: async (args) =>
+            args[0] === 'compose' && args.includes('config') && args.includes('--format')
+                ? {
+                      code: 0,
+                      output: JSON.stringify({
+                          name: 'stack',
+                          services: {web: {image: args.includes('-f') ? 'nginx:1' : 'nginx:2'}},
+                      }),
+                  }
+                : {code: 0, output: ''},
+    });
+    return {deploy, bus, marker: path.join(dataDir, 'last-deployed-sha')};
+}
+
 describe('the plan', () => {
     test('changed files fall into build contexts, the compose file, or reload paths', () => {
         const contexts = {statebridge: 'statebridge', chat: 'chat', root: '.'};
@@ -61,6 +106,7 @@ describe('a deploy against fakes', () => {
         const composeNew = composeOld.replace('postgres:17.1', 'postgres:17.2');
         fs.writeFileSync(path.join(stackDir, 'docker-compose.yaml'), composeNew);
         const docker = {
+            ...nothingToPrune,
             started: [],
             async container(name) {
                 return name === 'db'
@@ -159,6 +205,8 @@ describe('a deploy against fakes', () => {
         assert.equal(fs.readFileSync(path.join(dataDir, 'last-deployed-sha'), 'utf-8'), 'bbbbbbbb');
         assert.ok(fs.existsSync(path.join(stackDir, 'db-data')), 'the data directory was created as us');
         assert.equal(bus.signals.at(-1).active, false);
+        assert.match(result.output, /housekeeping: removed 0 untagged image\(s\) and 0 build cache record\(s\)/);
+        assert.ok(!result.output.includes('WARNING'), result.output);
 
         // A failing test gate refuses the deploy before anything is recreated; what was stopped is started.
         const bad = new Deploy({
@@ -190,6 +238,7 @@ describe('a deploy against fakes', () => {
         fs.writeFileSync(path.join(stackDir, 'docker-compose.yaml'), compose);
         let builtId = 'sha256:one';
         const docker = {
+            ...nothingToPrune,
             started: [],
             async containers(wanted) {
                 return new Map(
@@ -294,6 +343,7 @@ describe('a deploy against fakes', () => {
         const composeNew = composeOld.replace('stacktender:1', 'stacktender:2');
         fs.writeFileSync(path.join(stackDir, 'docker-compose.yaml'), composeNew);
         const docker = {
+            ...nothingToPrune,
             async container(name) {
                 return name === 'stacktender'
                     ? {running: true, image: 'ghcr.io/x/stacktender:1', imageId: 'sha256:one', restartCount: 0}
@@ -374,6 +424,7 @@ describe('a deploy against fakes', () => {
         const compose = 'services:\n  stacktender:\n    image: ghcr.io/x/stacktender:1\n  web:\n    image: nginx:1\n';
         fs.writeFileSync(path.join(stackDir, 'docker-compose.yaml'), compose);
         const docker = {
+            ...nothingToPrune,
             async container(name) {
                 return name === 'stacktender'
                     ? {running: true, image: 'ghcr.io/x/stacktender:1', imageId: 'sha256:one', restartCount: 0}
@@ -444,6 +495,7 @@ describe('a deploy against fakes', () => {
         const compose = 'services:\n  stacktender:\n    image: ghcr.io/x/stacktender:1\n  web:\n    image: nginx:1\n';
         fs.writeFileSync(path.join(stackDir, 'docker-compose.yaml'), compose);
         const docker = {
+            ...nothingToPrune,
             async container(name) {
                 return name === 'stacktender'
                     ? {running: true, image: 'ghcr.io/x/stacktender:1', imageId: 'sha256:one', restartCount: 0}
@@ -545,6 +597,7 @@ describe('a deploy against fakes', () => {
             },
             backups: {setsInfo: () => ({sets: [], by_service: {}, ready: true})},
             docker: {
+                ...nothingToPrune,
                 async container() {
                     return null;
                 },
@@ -634,6 +687,7 @@ describe('a deploy against fakes', () => {
             },
             backups,
             docker: {
+                ...nothingToPrune,
                 async container() {
                     return null;
                 },
@@ -653,5 +707,72 @@ describe('a deploy against fakes', () => {
         assert.match(result.output, /a backup run is in progress \(nightly\); waiting for it/);
         const up = dockerCalls.find((c) => c.call.startsWith('compose up'));
         assert.ok(up && up.at - started >= 50, 'compose up went before the backup run ended');
+    });
+
+    test('housekeeping: the output says what went, and the build cache keeps 8 GB', async () => {
+        const limits = [];
+        const {deploy, bus} = imageChangeDeploy('tidy', {
+            docker: {
+                pruneDangling: async () => ({images: 2, bytes: 1.4e9}),
+                pruneBuildCache: async (max) => (limits.push(max), {records: 31, bytes: 2.6e9}),
+            },
+        });
+        const result = await deploy.deploy('aaaaaaaa', 'bbbbbbbb');
+        assert.equal(result.ok, true, result.output);
+        assert.match(
+            result.output,
+            /housekeeping: removed 2 untagged image\(s\) and 31 build cache record\(s\), 4 GB freed/,
+        );
+        assert.deepEqual(limits, [8e9]);
+        assert.ok(!result.output.includes('WARNING'), result.output);
+        assert.equal(bus.ofType('housekeeping_failed').length, 0);
+    });
+
+    test('housekeeping that fails: the deploy is done, and the failure is in the output and an event', async () => {
+        const {deploy, bus, marker} = imageChangeDeploy('untidy', {
+            docker: {
+                pruneDangling: async () => ({images: 1, bytes: 2e8}),
+                pruneBuildCache: async () => {
+                    throw new Error('docker API 500: no builder');
+                },
+            },
+        });
+        const result = await deploy.deploy('aaaaaaaa', 'bbbbbbbb');
+        assert.equal(result.ok, true, 'the stack runs the new commit: housekeeping does not undo that');
+        assert.equal(fs.readFileSync(marker, 'utf-8'), 'bbbbbbbb');
+        assert.match(
+            result.output,
+            /housekeeping: removed 1 untagged image\(s\), 0\.2 GB freed/,
+            'the part that worked',
+        );
+        assert.match(
+            result.output,
+            /WARNING: housekeeping failed \(the deploy itself is done\): the build cache: docker API 500: no builder/,
+        );
+        assert.deepEqual(bus.ofType('housekeeping_failed'), [
+            {type: 'housekeeping_failed', sha: 'bbbbbbbb', reason: 'the build cache: docker API 500: no builder'},
+        ]);
+    });
+
+    test('a container the backup stopped that does not start again fails the deploy, by name', async () => {
+        const {deploy, bus, marker} = imageChangeDeploy('down', {
+            backups: {
+                setsInfo: () => ({sets: [], by_service: {web: 'web'}, ready: true}),
+                snapshot: () => ({job: 'snap-1'}),
+                job: () => ({done: true, ok: true, stopped: ['web-db']}),
+            },
+            docker: {
+                ...nothingToPrune,
+                start: async (name) => {
+                    throw new Error(`starting ${name}: docker API 500: port is already allocated`);
+                },
+            },
+        });
+        const result = await deploy.deploy('aaaaaaaa', 'bbbbbbbb');
+        assert.equal(result.ok, false, result.output);
+        assert.match(result.output, /ERROR: starting web-db: docker API 500: port is already allocated/);
+        assert.match(result.output, /ERROR: web-db was stopped for the backup and is still down/);
+        assert.equal(fs.existsSync(marker), false, 'no marker: the next push takes these changes again');
+        assert.equal(bus.ofType('deploy_failed').length, 1);
     });
 });

@@ -34,6 +34,7 @@ const byRef = (ref) => {
     const c = containers.get(name);
     return c ? [name, c] : null;
 };
+let broken = false;
 const server = http.createServer((req, res) => {
     const url = new URL(req.url, 'http://docker');
     calls.push(`${req.method} ${url.pathname}${url.search}`);
@@ -41,6 +42,7 @@ const server = http.createServer((req, res) => {
         res.writeHead(status, {'Content-Type': 'application/json'});
         res.end(JSON.stringify(body));
     };
+    if (broken) return json({message: 'the daemon has a problem'}, 500);
     let m;
     if (req.method === 'GET' && url.pathname === '/containers/json')
         return json([...containers].map(([n, c]) => entry(n, c)));
@@ -72,6 +74,8 @@ const server = http.createServer((req, res) => {
             ImagesDeleted: [{Untagged: 'old:1'}, {Deleted: 'sha256:a'}, {Deleted: 'sha256:b'}],
             SpaceReclaimed: 1234567890,
         });
+    if (req.method === 'POST' && url.pathname === '/build/prune')
+        return json({CachesDeleted: ['a', 'b', 'c'], SpaceReclaimed: 2600000000});
     json({message: `no ${req.method} ${url.pathname}`}, 404);
 });
 const socketPath = path.join(tempDir('docker-port'), 'docker.sock');
@@ -124,5 +128,30 @@ describe('docker port', () => {
         assert.equal(await port.runningDigest({kind: 'image', name: 'caddy', services: ['nope']}), null);
         assert.deepEqual(await port.pruneImages(14), {images: 2, bytes: 1234567890});
         assert.ok(calls.some((c) => c.startsWith('POST /images/prune?filters=')));
+    });
+
+    test('after a deploy: untagged images, and the build cache down to a limit', async () => {
+        assert.deepEqual(await port.pruneDangling(), {images: 2, bytes: 1234567890});
+        assert.ok(
+            calls.includes(`POST /images/prune?filters=${encodeURIComponent('{"dangling":{"true":true}}')}`),
+            calls.at(-1),
+        );
+        assert.deepEqual(await port.pruneBuildCache(8e9), {records: 3, bytes: 2600000000});
+        assert.equal(calls.at(-1), 'POST /build/prune?max-used-space=8000000000&keep-storage=8000000000');
+    });
+
+    test('a daemon that fails is a failure; only "no such image" is an answer of nothing', async () => {
+        assert.equal(await port.runningDigest({kind: 'base-image', name: 'nope', current: '1'}), null);
+        broken = true;
+        try {
+            await assert.rejects(port.pruneDangling(), /docker API 500/);
+            await assert.rejects(port.pruneBuildCache(8e9), /docker API 500/);
+            await assert.rejects(
+                port.runningDigest({kind: 'base-image', name: 'node', current: '22'}),
+                /docker API 500/,
+            );
+        } finally {
+            broken = false;
+        }
     });
 });

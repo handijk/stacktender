@@ -136,5 +136,12 @@ describe('api', () => {
         assert.equal(own.status, 400);
         assert.equal((await fetch(`${base}/nothing`)).status, 404);
     });
+    test('a body that is not JSON is refused; it is not run as an empty one', async () => {
+        const before = calls.length;
+        const res = await fetch(`${base}/updates/abc12345/dismiss`, {method: 'POST', body: '{"days": 3'});
+        assert.equal(res.status, 400);
+        assert.match((await res.json()).error, /the request body is not JSON/);
+        assert.equal(calls.length, before, 'the dismiss did not run with defaults');
+    });
     after(() => api.close());
 });

@@ -162,7 +162,8 @@ at it; then steps 3 and 5 are yours to provide, and the promises that rest on th
 
 Everything stacktender does or wants is an event: `scanned`, `needs_decision` (batched, at most
 once per `announceInterval`), `applied`, `rolled_back`, `rollback_failed`, `undone`,
-`backup_done`, `backup_failed`, `host_attention`. Events go to:
+`backup_done`, `backup_failed`, `host_attention`, `deploy_failed`, `housekeeping_failed` (the
+cleanup after a deploy or the weekly sweep did not run: the disk fills quietly otherwise). Events go to:
 
 - **webhooks**: any URL, JSON body, with the usual services recognised by their URL shape (ntfy,
   Slack and Discord webhooks, Matrix through a hookshot URL, plain HTTP);

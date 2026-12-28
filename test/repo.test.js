@@ -72,6 +72,30 @@ describe('git repository', () => {
         deployOk = true;
     });
 
+    test('what is not there is an answer; a git that cannot read the repository is a failure', async () => {
+        const head = await repo.head();
+        const nobody = '1234567890123456789012345678901234567890';
+        assert.equal(await repo.read('nope.txt'), null);
+        assert.equal(await repo.show(head, 'nope.txt'), null);
+        assert.equal(await repo.show(nobody, 'README.md'), null);
+        assert.equal(await repo.show(head, 'README.md'), await repo.read('README.md'));
+        assert.equal(await repo.exists(head), true);
+        assert.equal(await repo.exists(nobody), false);
+        assert.equal(await repo.isAncestor(head, head), true);
+        assert.equal(await repo.isAncestor(nobody, head), false);
+        await assert.rejects(repo.read('.'), /EISDIR/);
+
+        const broken = tempDir('repo-broken');
+        fs.writeFileSync(path.join(broken, '.git'), 'not a git directory at all\n');
+        fs.writeFileSync(path.join(broken, 'README.md'), 'hi\n');
+        const other = new GitRepo({dir: broken, deploy: async () => ({ok: true, output: ''})});
+        await assert.rejects(other.isRepo(), /git rev-parse/, 'not "no repository": init would run over it');
+        await assert.rejects(other.exists(head), /git cat-file/);
+        await assert.rejects(other.show(head, 'README.md'), /git show/);
+        await assert.rejects(other.isAncestor(head, head), /git merge-base/);
+        assert.equal(await new GitRepo({dir: tempDir('repo-none'), deploy: async () => ({})}).isRepo(), false);
+    });
+
     test('a revert is a commit that deploys too; a dirty tree is refused', async () => {
         const bad = await repo.head();
         const reverted = await repo.revert(bad);

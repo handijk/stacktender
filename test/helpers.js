@@ -103,6 +103,12 @@ export function fakeDocker() {
             calls.push('prune');
             return {images: 2, bytes: 1234567890};
         },
+        async pruneDangling() {
+            return {images: 0, bytes: 0};
+        },
+        async pruneBuildCache() {
+            return {records: 0, bytes: 0};
+        },
     };
 }
 

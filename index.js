@@ -111,7 +111,7 @@ const scannerWithHost = {
     report: () => {
         const got = scanner.report();
         if (!got || !cfg.host.report) return got;
-        return {...got, host: readHost(hostDir)};
+        return {...got, host: readHost(hostDir, log)};
     },
 };
 
@@ -144,7 +144,7 @@ updates.loadReport = async () => {
         const got = scannerWithHost.report();
         updates.items = [
             ...updates.items.filter((i) => i.kind !== 'host'),
-            ...hostItems(got?.host ?? null, cfg, updates.persisted, diskOf(dataDir)),
+            ...hostItems(got?.host ?? null, cfg, updates.persisted, diskOf(dataDir, log)),
         ];
     }
     return loaded;
@@ -182,7 +182,7 @@ const api = createApi({updates, backups, deploy, bus, repo, scanner, pkg});
 
 async function main() {
     log(`${pkg.name} ${pkg.version}: stack ${stackDir}, data ${dataDir}, docker ${dockerSocket.socketPath}`);
-    const project = await composeProjectName(stackDir);
+    const project = await composeProjectName(stackDir, log);
     if (project) {
         docker.project = project;
         docker.looked = true;
@@ -227,7 +227,7 @@ for (const sig of ['SIGINT', 'SIGTERM']) {
         log(`${sig}: stopping`);
         updates.stop();
         backups.stop();
-        publisher?.close().catch(() => undefined);
+        publisher?.close().catch((err) => log(`closing the mqtt connection: ${err?.message ?? err}`));
         api.close().then(() => process.exit(0));
         setTimeout(() => process.exit(0), 3000).unref();
     });

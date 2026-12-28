@@ -30,8 +30,9 @@ const repoUrl = (() => {
 let previous = '';
 try {
     previous = git('describe', '--tags', '--abbrev=0', tag + '^');
-} catch {
-    // first release
+} catch (err) {
+    // the first release has none; anything else shows in the job's log, and the notes go without a compare link
+    console.error(`no previous tag: ${String(err.message).split('\n')[0]}`);
 }
 
 const range = previous ? previous + '..' + tag : tag;
@@ -90,10 +91,12 @@ function changelogSection(version) {
     let text;
     try {
         text = git('show', tag + ':CHANGELOG.md');
-    } catch {
+    } catch (err) {
+        console.error(`no CHANGELOG.md at ${tag} (${String(err.message).split('\n')[0]}); reading the checkout's`);
         try {
             text = fs.readFileSync(path.join(process.cwd(), 'CHANGELOG.md'), 'utf8');
-        } catch {
+        } catch (err2) {
+            console.error(`no CHANGELOG.md in the checkout either (${err2.message}); the notes go without its section`);
             return '';
         }
     }
