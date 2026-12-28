@@ -36,11 +36,13 @@ function setup(name, {onPush, hooks} = {}) {
         restartCount: 0,
     });
     const backups = fakeBackups({
-        // The deploy's copy is taken during the apply, so it is younger than the apply's start.
+        // The deploy's copy is taken during the apply, so it is younger than the apply's start. A day
+        // ahead on the test clock (144 real seconds): one minute ahead was 100 real milliseconds, and
+        // a slow machine started the apply later than that and found "no copy from before the update".
         snapshots: [
             {
                 id: 'feedface00000001',
-                time: new Date(Date.now() + 60_000).toISOString(),
+                time: new Date(Date.now() + 86_400_000).toISOString(),
                 tags: ['deploy:sha000001', 'set:caddy'],
             },
         ],
